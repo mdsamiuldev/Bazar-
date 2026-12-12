@@ -4,6 +4,7 @@ import type {
   InputMode,
   ManualOverride,
   MatchedRow,
+  ParsedInputEntry,
   ParsedInputNumbers,
   Provider,
   ReconciliationResult,
@@ -35,18 +36,14 @@ export function formatBDT(value: number): string {
 
 export function normalizeBdPhone(raw: string): string | null {
   const eng = toEnglishDigits(raw);
-  // Keep only digits and plus to normalize
   const digits = eng.replace(/[^\d]/g, '');
 
-  // Handle +8801XXXXXXXXX or 8801XXXXXXXXX (13 digits)
   if (digits.length === 13 && digits.startsWith('8801') && /^8801[3-9]\d{8}$/.test(digits)) {
     return digits.slice(2);
   }
-  // Standard 11-digit BD mobile: 01XXXXXXXXX
   if (digits.length === 11 && /^01[3-9]\d{8}$/.test(digits)) {
     return digits;
   }
-  // Missing leading zero (10 digits): 1XXXXXXXXX
   if (digits.length === 10 && /^1[3-9]\d{8}$/.test(digits)) {
     return '0' + digits;
   }
@@ -70,10 +67,14 @@ export function extractAllPhonesFromLine(line: string): string[] {
   return found;
 }
 
-function detectProviderInText(text: string): Provider | undefined {
-  const lower = text.toLowerCase();
-  const hasBkash = /bkash|b-kash|বিকাশ/.test(lower);
-  const hasNagad = /nagad|নগদ/.test(lower);
+const BKASH_TAG_REGEX =
+  /(?<![a-zA-Z])(?:bkash|b-kash|bk)(?![a-zA-Z])|(?:^|[\s\d|,:;\-(\[/])(?:বিকাশ|বিকে)(?=$|[\s\d|,:;\-)\]/])/i;
+const NAGAD_TAG_REGEX =
+  /(?<![a-zA-Z])(?:nagad|ng)(?![a-zA-Z])|(?:^|[\s\d|,:;\-(\[/])(?:নগদ|এনজি)(?=$|[\s\d|,:;\-)\]/])/i;
+
+export function detectProviderInText(text: string): Provider | undefined {
+  const hasBkash = BKASH_TAG_REGEX.test(text);
+  const hasNagad = NAGAD_TAG_REGEX.test(text);
   if (hasBkash && !hasNagad) return 'bkash';
   if (hasNagad && !hasBkash) return 'nagad';
   return undefined;
@@ -83,8 +84,7 @@ export function parsePastedNumbers(
   mode: InputMode,
   bkashText: string,
   nagadText: string,
-  autoText: string,
-  docRecords: ExtractedRecord[]
+  autoText: string
 ): ParsedInputNumbers {
   if (mode === 'separate') {
     const bkashSet = new Set<string>();
@@ -109,26 +109,20 @@ export function parsePastedNumbers(
     }
 
     return {
+      mode,
       bkash: Array.from(bkashSet),
       nagad: Array.from(nagadSet),
+      autoEntries: [],
       bkashRawCount,
       nagadRawCount,
-      autoUnclassified: [],
+      autoTotalCount: bkashSet.size + nagadSet.size,
     };
   }
 
-  // Auto-detect mode
-  const docHintMap = new Map<string, Provider>();
-  for (const rec of docRecords) {
-    if (rec.providerHint) {
-      docHintMap.set(rec.phone, rec.providerHint);
-    }
-  }
-
-  const bkashSet = new Set<string>();
-  const nagadSet = new Set<string>();
-  const unclassifiedSet = new Set<string>();
+  // Auto mode: supports plain pasted numbers (to be auto-detected from doc BK/NG) OR explicitly tagged lines
+  const entryMap = new Map<string, ParsedInputEntry>();
   let currentSectionProvider: Provider | undefined;
+  let rawCount = 0;
 
   for (const rawLine of autoText.split('\n')) {
     const line = rawLine.trim();
@@ -137,30 +131,30 @@ export function parsePastedNumbers(
     const lineProvider = detectProviderInText(line);
     const phones = extractAllPhonesFromLine(line);
 
-    // Header line like "bKash:" or "নগদ তালিকা" with no phone numbers sets section context
     if (phones.length === 0 && lineProvider) {
       currentSectionProvider = lineProvider;
       continue;
     }
 
     for (const phone of phones) {
-      const target = lineProvider ?? currentSectionProvider ?? docHintMap.get(phone);
-      if (target === 'bkash') {
-        bkashSet.add(phone);
-      } else if (target === 'nagad') {
-        nagadSet.add(phone);
-      } else {
-        unclassifiedSet.add(phone);
+      rawCount++;
+      const explicitProvider = lineProvider ?? currentSectionProvider;
+      const key = `${phone}:${explicitProvider ?? 'auto'}`;
+      if (!entryMap.has(key)) {
+        entryMap.set(key, { phone, explicitProvider });
       }
     }
   }
 
+  const autoEntries = Array.from(entryMap.values());
   return {
-    bkash: Array.from(bkashSet),
-    nagad: Array.from(nagadSet),
-    bkashRawCount: bkashSet.size,
-    nagadRawCount: nagadSet.size,
-    autoUnclassified: Array.from(unclassifiedSet),
+    mode,
+    bkash: [],
+    nagad: [],
+    autoEntries,
+    bkashRawCount: 0,
+    nagadRawCount: 0,
+    autoTotalCount: rawCount,
   };
 }
 
@@ -172,6 +166,23 @@ function parseNumericToken(token: string): number | null {
   return val;
 }
 
+function extractPlainNumbers(text: string): number[] {
+  const cleaned = text
+    .replace(/\b[A-Za-z]+\d+[A-Za-z0-9]*\b/g, ' ')
+    .replace(/\b\d+[A-Za-z]+[A-Za-z0-9]*\b/g, ' ');
+  const matches = cleaned.match(/\b\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?\b|\b\d+(?:\.\d{1,2})?\b/g);
+  if (!matches) return [];
+
+  const result: number[] = [];
+  for (const m of matches) {
+    const parsed = parseNumericToken(m);
+    if (parsed !== null) {
+      result.push(parsed);
+    }
+  }
+  return result;
+}
+
 function extractAmountsFromLine(
   rawLine: string,
   phonesOnLine: string[],
@@ -179,20 +190,24 @@ function extractAmountsFromLine(
 ): { amount: number; commission: number } {
   let working = toEnglishDigits(rawLine);
 
-  // Strip detected phone numbers (and any +88 prefix) so they aren't parsed as amounts
   for (const phone of phonesOnLine) {
-    const escaped = phone.slice(1); // 1XXXXXXXXX
-    working = working.replace(new RegExp(`(?:\\+?88)?0?${escaped.split('').join('[\\s\\-]*')}`, 'g'), ' ');
+    const escaped = phone.slice(1);
+    working = working.replace(
+      new RegExp(`(?:\\+?88)?0?${escaped.split('').join('[\\s\\-]*')}`, 'g'),
+      ' '
+    );
   }
 
-  // Strip date patterns (DD/MM/YYYY, YYYY-MM-DD, DD-MM-YY) & timestamps (HH:MM:SS)
+  // Strip BK / NG / bKash / Nagad tags so adjacent text doesn't confuse numeric extraction
+  working = working
+    .replace(/(?<![a-zA-Z])(?:bkash|b-kash|bk|nagad|ng)(?![a-zA-Z])/gi, ' ')
+    .replace(/(?:বিকাশ|বিকে|নগদ|এনজি)/g, ' ');
+
+  // Strip dates and timestamps
   working = working.replace(/\b\d{1,4}[/-]\d{1,2}[/-]\d{1,4}\b/g, ' ');
   working = working.replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, ' ');
-
-  // Strip serial indices at very start of line like "1." or "01)" or "12 |"
   working = working.replace(/^\s*\d{1,3}\s*[.)]\s+/, ' ');
 
-  // Check explicit labeled commission & amount
   const commLabelMatch = working.match(
     /(?:comm(?:ission)?|কমিশন|profit|fee|লাভ)\s*[:=\-]?\s*(?:tk|bdt|৳|টাকা)?\s*([\d,]+(?:\.\d{1,2})?)/i
   );
@@ -204,14 +219,10 @@ function extractAmountsFromLine(
     const amount = amtLabelMatch ? parseNumericToken(amtLabelMatch[1]) ?? 0 : 0;
     let commission = commLabelMatch ? parseNumericToken(commLabelMatch[1]) ?? 0 : 0;
 
-    // If only commission was labeled, grab the largest remaining number as amount
     if (!amtLabelMatch) {
       const nums = extractPlainNumbers(working).filter((n) => n !== commission);
       const bestAmt = nums.length > 0 ? Math.max(...nums) : 0;
-      return {
-        amount: bestAmt,
-        commission,
-      };
+      return { amount: bestAmt, commission };
     }
 
     if (!commLabelMatch && fallbackCommissionPct > 0 && amount > 0) {
@@ -221,7 +232,6 @@ function extractAmountsFromLine(
     return { amount, commission };
   }
 
-  // Positional/column extraction
   const nums = extractPlainNumbers(working);
   if (nums.length === 0) {
     return { amount: 0, commission: 0 };
@@ -236,10 +246,13 @@ function extractAmountsFromLine(
     return { amount, commission };
   }
 
-  // If 2 or more numbers exist (e.g. [Serial, Amount, Commission] or [Amount, Commission])
-  // Filter out tiny serial numbers (1..200) if there are 3+ numbers and first is small integer
   let candidates = [...nums];
-  if (candidates.length >= 3 && Number.isInteger(candidates[0]) && candidates[0] <= 500 && candidates[1] > candidates[0]) {
+  if (
+    candidates.length >= 3 &&
+    Number.isInteger(candidates[0]) &&
+    candidates[0] <= 1000 &&
+    candidates[1] > candidates[0]
+  ) {
     candidates = candidates.slice(1);
   }
 
@@ -252,7 +265,6 @@ function extractAmountsFromLine(
     return { amount, commission };
   }
 
-  // Typically Transaction Amount is the larger number and Commission is the smaller number
   const first = candidates[0];
   const second = candidates[1];
 
@@ -262,38 +274,36 @@ function extractAmountsFromLine(
   return { amount: second, commission: first };
 }
 
-function extractPlainNumbers(text: string): number[] {
-  // Remove alphanumeric IDs like TrxID A1B2C3D4
-  const cleaned = text.replace(/\b[A-Za-z]+\d+[A-Za-z0-9]*\b/g, ' ').replace(/\b\d+[A-Za-z]+[A-Za-z0-9]*\b/g, ' ');
-  const matches = cleaned.match(/\b\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?\b|\b\d+(?:\.\d{1,2})?\b/g);
-  if (!matches) return [];
-
-  const result: number[] = [];
-  for (const m of matches) {
-    const parsed = parseNumericToken(m);
-    if (parsed !== null) {
-      result.push(parsed);
-    }
-  }
-  return result;
-}
-
 export function extractRecordsFromFiles(
   files: ImportedFileItem[],
-  fallbackCommissionPct: number
+  fallbackCommissionPct: number,
+  extraCustomText?: string
 ): ExtractedRecord[] {
   const map = new Map<string, ExtractedRecord>();
 
-  for (const file of files) {
-    if (!file.extractedText.trim()) continue;
+  const sources: { name: string; text: string }[] = files
+    .filter((f) => f.extractedText.trim())
+    .map((f) => ({ name: f.name, text: f.extractedText }));
 
-    const fileHint = detectProviderInText(file.name);
+  if (extraCustomText && extraCustomText.trim()) {
+    sources.push({ name: 'কাস্টম টেক্সট', text: extraCustomText });
+  }
+
+  for (const src of sources) {
+    const fileHint = detectProviderInText(src.name);
     let sectionHint: Provider | undefined = fileHint;
 
-    const lines = file.extractedText.split('\n');
+    const lines = src.text.split('\n');
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i].trim();
       if (!line) continue;
+
+      // Skip our combined file divider headers if present
+      if (/^={2,}\s*\[ফাইল:/.test(line)) {
+        const headerHint = detectProviderInText(line);
+        sectionHint = headerHint;
+        continue;
+      }
 
       const lineHint = detectProviderInText(line);
       const phones = extractAllPhonesFromLine(line);
@@ -303,14 +313,21 @@ export function extractRecordsFromFiles(
         continue;
       }
 
-      // If phone line itself has no numbers, peek at the next line in case OCR wrapped amount onto next line
       let combinedLine = line;
-      let { amount, commission } = extractAmountsFromLine(line, phones, fallbackCommissionPct);
+      let { amount, commission } = extractAmountsFromLine(
+        line,
+        phones,
+        fallbackCommissionPct
+      );
       if (amount === 0 && commission === 0 && i + 1 < lines.length) {
         const nextLine = lines[i + 1].trim();
         const nextPhones = extractAllPhonesFromLine(nextLine);
         if (nextPhones.length === 0 && nextLine) {
-          const nextParsed = extractAmountsFromLine(nextLine, [], fallbackCommissionPct);
+          const nextParsed = extractAmountsFromLine(
+            nextLine,
+            [],
+            fallbackCommissionPct
+          );
           if (nextParsed.amount > 0 || nextParsed.commission > 0) {
             amount = nextParsed.amount;
             commission = nextParsed.commission;
@@ -322,28 +339,27 @@ export function extractRecordsFromFiles(
       const effectiveHint = lineHint ?? sectionHint;
 
       for (const phone of phones) {
-        const existing = map.get(phone);
+        const recordKey = `${phone}:${effectiveHint ?? 'unknown'}`;
+        const existing = map.get(recordKey);
         if (existing) {
           existing.amount = Number((existing.amount + amount).toFixed(2));
           existing.commission = Number((existing.commission + commission).toFixed(2));
           existing.occurrences += 1;
-          if (!existing.providerHint && effectiveHint) {
-            existing.providerHint = effectiveHint;
-          }
-          if (!existing.sources.includes(file.name)) {
-            existing.sources.push(file.name);
+          if (!existing.sources.includes(src.name)) {
+            existing.sources.push(src.name);
           }
           if (existing.rawSnippets.length < 5) {
             existing.rawSnippets.push(combinedLine);
           }
         } else {
-          map.set(phone, {
+          map.set(recordKey, {
+            key: recordKey,
             phone,
             amount: Number(amount.toFixed(2)),
             commission: Number(commission.toFixed(2)),
             occurrences: 1,
             providerHint: effectiveHint,
-            sources: [file.name],
+            sources: [src.name],
             rawSnippets: [combinedLine],
           });
         }
@@ -359,58 +375,117 @@ export function reconcileRecords(
   docRecords: ExtractedRecord[],
   overrides: Record<string, ManualOverride>
 ): ReconciliationResult {
-  const docMap = new Map<string, ExtractedRecord>();
+  // Group all extracted doc records by phone (a phone may have both a BK record and an NG record!)
+  const byPhone = new Map<string, ExtractedRecord[]>();
   for (const rec of docRecords) {
-    docMap.set(rec.phone, rec);
+    const list = byPhone.get(rec.phone) ?? [];
+    list.push(rec);
+    byPhone.set(rec.phone, list);
   }
 
-  const matchedPhones = new Set<string>();
-  const bkashMatched: MatchedRow[] = [];
-  const nagadMatched: MatchedRow[] = [];
+  const matchedRecordKeys = new Set<string>();
+  const bkashMap = new Map<string, MatchedRow>();
+  const nagadMap = new Map<string, MatchedRow>();
   const bkashUnmatchedInList: string[] = [];
   const nagadUnmatchedInList: string[] = [];
+  const autoUnmatchedInList: string[] = [];
+  const autoUnclassifiedSet = new Set<string>();
 
-  for (const phone of parsedInputs.bkash) {
-    const rec = docMap.get(phone);
-    if (rec) {
-      matchedPhones.add(phone);
-      const override = overrides[`bkash:${phone}`];
-      bkashMatched.push({
-        phone,
-        provider: 'bkash',
-        amount: override ? override.amount : rec.amount,
-        commission: override ? override.commission : rec.commission,
-        occurrences: rec.occurrences,
-        sources: rec.sources,
-        rawSnippets: rec.rawSnippets,
-        isManualOverride: Boolean(override),
-      });
-    } else {
-      bkashUnmatchedInList.push(phone);
+  const addMatchedRow = (
+    provider: Provider,
+    rec: ExtractedRecord
+  ) => {
+    matchedRecordKeys.add(rec.key);
+    const targetMap = provider === 'bkash' ? bkashMap : nagadMap;
+    const override = overrides[`${provider}:${rec.phone}`];
+
+    const existing = targetMap.get(rec.phone);
+    if (existing) {
+      // Avoid double counting the exact same record key
+      return;
+    }
+
+    targetMap.set(rec.phone, {
+      phone: rec.phone,
+      provider,
+      amount: override ? override.amount : rec.amount,
+      commission: override ? override.commission : rec.commission,
+      occurrences: rec.occurrences,
+      sources: rec.sources,
+      rawSnippets: rec.rawSnippets,
+      isManualOverride: Boolean(override),
+    });
+  };
+
+  if (parsedInputs.mode === 'separate') {
+    for (const phone of parsedInputs.bkash) {
+      const candidates = byPhone.get(phone) ?? [];
+      const preferred =
+        candidates.find((c) => c.providerHint === 'bkash') ??
+        candidates.find((c) => !c.providerHint) ??
+        candidates[0];
+      if (preferred) {
+        addMatchedRow('bkash', preferred);
+      } else {
+        bkashUnmatchedInList.push(phone);
+      }
+    }
+
+    for (const phone of parsedInputs.nagad) {
+      const candidates = byPhone.get(phone) ?? [];
+      const preferred =
+        candidates.find((c) => c.providerHint === 'nagad') ??
+        candidates.find((c) => !c.providerHint) ??
+        candidates[0];
+      if (preferred) {
+        addMatchedRow('nagad', preferred);
+      } else {
+        nagadUnmatchedInList.push(phone);
+      }
+    }
+  } else {
+    // Auto-detect mode using BK / NG tags inside the imported documents!
+    for (const entry of parsedInputs.autoEntries) {
+      const candidates = byPhone.get(entry.phone) ?? [];
+
+      if (candidates.length === 0) {
+        if (!autoUnmatchedInList.includes(entry.phone)) {
+          autoUnmatchedInList.push(entry.phone);
+        }
+        continue;
+      }
+
+      if (entry.explicitProvider) {
+        const preferred =
+          candidates.find((c) => c.providerHint === entry.explicitProvider) ??
+          candidates.find((c) => !c.providerHint) ??
+          candidates[0];
+        addMatchedRow(entry.explicitProvider, preferred);
+      } else {
+        const bkRec = candidates.find((c) => c.providerHint === 'bkash');
+        const ngRec = candidates.find((c) => c.providerHint === 'nagad');
+        const unknownRec = candidates.find((c) => !c.providerHint);
+
+        if (bkRec) {
+          addMatchedRow('bkash', bkRec);
+        }
+        if (ngRec) {
+          addMatchedRow('nagad', ngRec);
+        }
+        if (!bkRec && !ngRec && unknownRec) {
+          // Found in docs, but neither doc nor user line specified BK/NG
+          autoUnclassifiedSet.add(entry.phone);
+        }
+      }
     }
   }
 
-  for (const phone of parsedInputs.nagad) {
-    const rec = docMap.get(phone);
-    if (rec) {
-      matchedPhones.add(phone);
-      const override = overrides[`nagad:${phone}`];
-      nagadMatched.push({
-        phone,
-        provider: 'nagad',
-        amount: override ? override.amount : rec.amount,
-        commission: override ? override.commission : rec.commission,
-        occurrences: rec.occurrences,
-        sources: rec.sources,
-        rawSnippets: rec.rawSnippets,
-        isManualOverride: Boolean(override),
-      });
-    } else {
-      nagadUnmatchedInList.push(phone);
-    }
-  }
+  const bkashMatched = Array.from(bkashMap.values());
+  const nagadMatched = Array.from(nagadMap.values());
 
-  const unmatchedInDocs = docRecords.filter((rec) => !matchedPhones.has(rec.phone));
+  const unmatchedInDocs = docRecords.filter(
+    (rec) => !matchedRecordKeys.has(rec.key)
+  );
 
   const bkashAmount = Number(
     bkashMatched.reduce((sum, r) => sum + r.amount, 0).toFixed(2)
@@ -430,6 +505,8 @@ export function reconcileRecords(
     nagadMatched,
     bkashUnmatchedInList,
     nagadUnmatchedInList,
+    autoUnmatchedInList,
+    autoUnclassified: Array.from(autoUnclassifiedSet),
     unmatchedInDocs,
     totals: {
       bkashCount: bkashMatched.length,

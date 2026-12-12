@@ -19,14 +19,15 @@ import { NumberInputPane } from './components/NumberInputPane';
 import { MatchedResultsSection } from './components/MatchedResultsSection';
 import { A4ReportSheet } from './components/A4ReportSheet';
 
-const MAX_FILES = 12;
+const MAX_FILES = 20;
 
 export default function App() {
   const [files, setFiles] = useState<ImportedFileItem[]>([]);
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
   const [ocrLang, setOcrLang] = useState<OcrLanguage>('eng');
+  const [extraCustomText, setExtraCustomText] = useState('');
 
-  const [inputMode, setInputMode] = useState<InputMode>('separate');
+  const [inputMode, setInputMode] = useState<InputMode>('auto');
   const [bkashText, setBkashText] = useState('');
   const [nagadText, setNagadText] = useState('');
   const [autoText, setAutoText] = useState('');
@@ -143,7 +144,6 @@ export default function App() {
         setSelectedFileId(newItems[0].item.id);
       }
 
-      // Process sequentially to keep browser memory & Tesseract worker smooth
       for (const { item, file } of newItems) {
         await processSingleFile(file, item.id, ocrLang);
       }
@@ -163,6 +163,7 @@ export default function App() {
 
   const handleClearAll = () => {
     setFiles([]);
+    setExtraCustomText('');
     setSelectedFileId(null);
     setOverrides({});
     setLimitNotice(null);
@@ -177,29 +178,23 @@ export default function App() {
   const handleLoadSampleData = () => {
     const sample = buildSampleDataset();
     setFiles(sample.files);
+    setExtraCustomText('');
     setSelectedFileId(sample.files[0].id);
-    setInputMode('separate');
-    setBkashText(sample.bkashNumbers);
-    setNagadText(sample.nagadNumbers);
+    setInputMode('auto');
+    setAutoText(sample.pastedNumbers);
     setOverrides({});
     setLimitNotice(null);
   };
 
   const docRecords = useMemo(
-    () => extractRecordsFromFiles(files, fallbackCommissionPct),
-    [files, fallbackCommissionPct]
+    () =>
+      extractRecordsFromFiles(files, fallbackCommissionPct, extraCustomText),
+    [files, fallbackCommissionPct, extraCustomText]
   );
 
   const parsedNumbers = useMemo(
-    () =>
-      parsePastedNumbers(
-        inputMode,
-        bkashText,
-        nagadText,
-        autoText,
-        docRecords
-      ),
-    [inputMode, bkashText, nagadText, autoText, docRecords]
+    () => parsePastedNumbers(inputMode, bkashText, nagadText, autoText),
+    [inputMode, bkashText, nagadText, autoText]
   );
 
   const reconciliation = useMemo(
@@ -228,14 +223,14 @@ export default function App() {
   };
 
   const handleAssignUnclassified = (phone: string, provider: Provider) => {
-    const label = provider === 'bkash' ? 'bKash' : 'Nagad';
+    const label = provider === 'bkash' ? 'BK' : 'NG';
     setAutoText((prev) => {
       const lines = prev.split('\n');
       let replaced = false;
       const updated = lines.map((line) => {
         if (!replaced && line.includes(phone)) {
           replaced = true;
-          return `${label} ${phone}`;
+          return `${phone} ${label}`;
         }
         return line;
       });
@@ -254,9 +249,9 @@ export default function App() {
         setNagadText((prev) => (prev.trim() ? `${prev.trim()}\n${phone}` : phone));
       }
     } else {
-      const prefix = provider === 'bkash' ? 'bKash' : 'Nagad';
+      const tag = provider === 'bkash' ? 'BK' : 'NG';
       setAutoText((prev) =>
-        prev.trim() ? `${prev.trim()}\n${prefix} ${phone}` : `${prefix} ${phone}`
+        prev.trim() ? `${prev.trim()}\n${phone} ${tag}` : `${phone} ${tag}`
       );
     }
   };
@@ -270,7 +265,6 @@ export default function App() {
       {/* 3-Zone Top Bar */}
       <header className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
-          {/* Zone 1: Brand Wordmark */}
           <a
             href="#top"
             className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
@@ -278,7 +272,6 @@ export default function App() {
             হিসাবম্যাচ
           </a>
 
-          {/* Zone 2: Navigation Links */}
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
             <a
               href="#import-section"
@@ -306,7 +299,6 @@ export default function App() {
             </a>
           </nav>
 
-          {/* Zone 3: Single Primary Action */}
           <div className="flex items-center shrink-0">
             <button
               type="button"
@@ -332,11 +324,11 @@ export default function App() {
               বিকাশ ও নগদ হিসাব ম্যাচিং ও A4 রিপোর্ট
             </h1>
             <p className="text-sm text-slate-600 mt-1 max-w-3xl">
-              বাম পাশে পিডিএফ বা ছবি দিন, ডান পাশে আপনার বিকাশ ও নগদ নাম্বার পেস্ট করুন — সম্পূর্ণ ব্রাউজারেই অফলাইন OCR ও ম্যাচিং হয়ে ১ পৃষ্ঠার A4 পিডিএফ তৈরি হবে।
+              বাম পাশে একসাথে ১০টি পিডিএফ বা ছবি দিলে সব তথ্য একটি বক্সে জমা হবে; ডান পাশে আপনার নাম্বারগুলো দিলে পাশে থাকা BK/বিকে ও NG/এনজি দেখে একবারেই বিকাশ ও নগদ আলাদা হয়ে যাবে।
             </p>
           </div>
           <div className="text-xs text-slate-500 tabular-nums whitespace-nowrap">
-            ডকুমেন্টে প্রাপ্ত নাম্বার: {docRecords.length}টি · ম্যাচড: {reconciliation.totals.grandMatchedCount}টি
+            ডকুমেন্টে প্রাপ্ত এন্ট্রি: {docRecords.length}টি · ম্যাচড: {reconciliation.totals.grandMatchedCount}টি
           </div>
         </div>
 
@@ -359,6 +351,9 @@ export default function App() {
               onRemoveFile={handleRemoveFile}
               onClearAll={handleClearAll}
               onUpdateExtractedText={handleUpdateExtractedText}
+              extraCustomText={extraCustomText}
+              onChangeExtraCustomText={setExtraCustomText}
+              detectedRecordCount={docRecords.length}
               onLoadSampleData={handleLoadSampleData}
             />
           </div>
@@ -374,6 +369,9 @@ export default function App() {
               onChangeNagadText={setNagadText}
               onChangeAutoText={setAutoText}
               parsedNumbers={parsedNumbers}
+              autoUnclassified={reconciliation.autoUnclassified}
+              bkashMatchedCount={reconciliation.totals.bkashCount}
+              nagadMatchedCount={reconciliation.totals.nagadCount}
               fallbackCommissionPct={fallbackCommissionPct}
               onChangeFallbackCommissionPct={setFallbackCommissionPct}
               onAssignUnclassified={handleAssignUnclassified}

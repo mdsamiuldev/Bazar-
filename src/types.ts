@@ -2,7 +2,7 @@ export type Provider = 'bkash' | 'nagad';
 
 export type OcrLanguage = 'eng' | 'eng+ben';
 
-export type InputMode = 'separate' | 'auto';
+export type InputMode = 'auto' | 'separate';
 
 export interface ImportedFileItem {
   id: string;
@@ -18,6 +18,7 @@ export interface ImportedFileItem {
 }
 
 export interface ExtractedRecord {
+  key: string; // `${phone}:${providerHint ?? 'unknown'}`
   phone: string;
   amount: number;
   commission: number;
@@ -27,12 +28,19 @@ export interface ExtractedRecord {
   rawSnippets: string[];
 }
 
+export interface ParsedInputEntry {
+  phone: string;
+  explicitProvider?: Provider;
+}
+
 export interface ParsedInputNumbers {
+  mode: InputMode;
   bkash: string[];
   nagad: string[];
+  autoEntries: ParsedInputEntry[];
   bkashRawCount: number;
   nagadRawCount: number;
-  autoUnclassified: string[];
+  autoTotalCount: number;
 }
 
 export interface MatchedRow {
@@ -68,6 +76,8 @@ export interface ReconciliationResult {
   nagadMatched: MatchedRow[];
   bkashUnmatchedInList: string[];
   nagadUnmatchedInList: string[];
+  autoUnmatchedInList: string[];
+  autoUnclassified: string[];
   unmatchedInDocs: ExtractedRecord[];
   totals: ReconciliationTotals;
 }

@@ -244,11 +244,30 @@ export const MatchedResultsSection: React.FC<MatchedResultsSectionProps> = ({
   onAddMissingDocPhoneToProvider,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [docSearchQuery, setDocSearchQuery] = useState('');
+  const [showAllExtraDocs, setShowAllExtraDocs] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const { totals } = result;
   const totalUnmatchedInList =
-    result.bkashUnmatchedInList.length + result.nagadUnmatchedInList.length;
+    result.bkashUnmatchedInList.length +
+    result.nagadUnmatchedInList.length +
+    result.autoUnmatchedInList.length;
+
+  const filteredExtraDocs = useMemo(() => {
+    const q = docSearchQuery.trim();
+    if (!q) return result.unmatchedInDocs;
+    return result.unmatchedInDocs.filter(
+      (rec) =>
+        rec.phone.includes(q) ||
+        (rec.providerHint === 'bkash' && 'bkash bk বিকাশ'.includes(q.toLowerCase())) ||
+        (rec.providerHint === 'nagad' && 'nagad ng নগদ'.includes(q.toLowerCase()))
+    );
+  }, [result.unmatchedInDocs, docSearchQuery]);
+
+  const displayedExtraDocs = showAllExtraDocs
+    ? filteredExtraDocs
+    : filteredExtraDocs.slice(0, 60);
 
   const handleCopyList = (key: string, items: string[]) => {
     if (items.length === 0) return;
@@ -266,7 +285,7 @@ export const MatchedResultsSection: React.FC<MatchedResultsSectionProps> = ({
             ৩. ম্যাচড ফলাফল ও হিসাব
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            বিকাশ ও নগদ আলাদা তালিকা, লেনদেন-কমিশনের মোট হিসাব এবং অমিল নাম্বারসমূহ
+            BK/NG অনুযায়ী বিকাশ ও নগদ আলাদা তালিকা, লেনদেন-কমিশনের মোট হিসাব এবং অমিল নাম্বারসমূহ
           </p>
         </div>
 
@@ -276,7 +295,7 @@ export const MatchedResultsSection: React.FC<MatchedResultsSectionProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="নাম্বার খুঁজুন (যেমন 017...)"
+            placeholder="ম্যাচড নাম্বার খুঁজুন (017...)"
             className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900/15 focus:border-slate-400 font-mono"
           />
         </div>
@@ -285,7 +304,7 @@ export const MatchedResultsSection: React.FC<MatchedResultsSectionProps> = ({
       {/* 4-column Summary Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 bg-white border border-slate-200 rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-slate-200 overflow-hidden">
         <div className="p-4">
-          <p className="text-xs font-medium text-[#C20E5D]">বিকাশ ম্যাচড হিসাব</p>
+          <p className="text-xs font-medium text-[#C20E5D]">বিকাশ ম্যাচড (BK)</p>
           <p className="text-xl font-bold text-slate-900 font-mono tabular-nums mt-1">
             ৳{formatBDT(totals.bkashAmount)}
           </p>
@@ -295,7 +314,7 @@ export const MatchedResultsSection: React.FC<MatchedResultsSectionProps> = ({
         </div>
 
         <div className="p-4">
-          <p className="text-xs font-medium text-[#C84418]">নগদ ম্যাচড হিসাব</p>
+          <p className="text-xs font-medium text-[#C84418]">নগদ ম্যাচড (NG)</p>
           <p className="text-xl font-bold text-slate-900 font-mono tabular-nums mt-1">
             ৳{formatBDT(totals.nagadAmount)}
           </p>
@@ -315,12 +334,12 @@ export const MatchedResultsSection: React.FC<MatchedResultsSectionProps> = ({
         </div>
 
         <div className="p-4">
-          <p className="text-xs font-medium text-slate-600">অমিল নাম্বার</p>
+          <p className="text-xs font-medium text-slate-600">অমিল / অবশিষ্ট</p>
           <p className="text-xl font-bold text-slate-900 font-mono tabular-nums mt-1">
-            {totalUnmatchedInList + result.unmatchedInDocs.length}টি
+            {totalUnmatchedInList}টি মেলেনি
           </p>
           <p className="text-xs text-slate-500 tabular-nums mt-1">
-            তালিকায় মেলেনি {totalUnmatchedInList}টি · ডকুমেন্টে অতিরিক্ত {result.unmatchedInDocs.length}টি
+            ডকুমেন্টে অতিরিক্ত আছে: {result.unmatchedInDocs.length}টি
           </p>
         </div>
       </div>
@@ -328,7 +347,7 @@ export const MatchedResultsSection: React.FC<MatchedResultsSectionProps> = ({
       {/* Matched Tables: bKash & Nagad */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <ProviderMatchedTable
-          title="বিকাশ (bKash)"
+          title="বিকাশ (bKash / BK)"
           provider="bkash"
           accentHex="#C20E5D"
           headerBgClass="bg-[#FFF1F6]"
@@ -341,7 +360,7 @@ export const MatchedResultsSection: React.FC<MatchedResultsSectionProps> = ({
         />
 
         <ProviderMatchedTable
-          title="নগদ (Nagad)"
+          title="নগদ (Nagad / NG)"
           provider="nagad"
           accentHex="#C84418"
           headerBgClass="bg-[#FFF4EE]"
@@ -362,10 +381,10 @@ export const MatchedResultsSection: React.FC<MatchedResultsSectionProps> = ({
             <div className="flex items-center justify-between gap-2 px-4 py-3 bg-slate-50 border-b border-slate-200">
               <div>
                 <h3 className="text-sm font-semibold text-slate-900">
-                  তালিকায় আছে, ডকুমেন্টে মেলেনি ({totalUnmatchedInList}টি)
+                  আপনার তালিকায় আছে, ডকুমেন্টে মেলেনি ({totalUnmatchedInList}টি)
                 </h3>
                 <p className="text-[11px] text-slate-500">
-                  আপনার পেস্ট করা নাম্বারগুলো যেগুলো কোনো পিডিএফ বা ছবিতে পাওয়া যায়নি
+                  আপনার পেস্ট করা নাম্বারগুলো যেগুলো ১০টি ফাইলের কোথাও পাওয়া যায়নি
                 </p>
               </div>
               {totalUnmatchedInList > 0 && (
@@ -373,6 +392,7 @@ export const MatchedResultsSection: React.FC<MatchedResultsSectionProps> = ({
                   type="button"
                   onClick={() =>
                     handleCopyList('unmatched-list', [
+                      ...result.autoUnmatchedInList,
                       ...result.bkashUnmatchedInList,
                       ...result.nagadUnmatchedInList,
                     ])
@@ -394,13 +414,25 @@ export const MatchedResultsSection: React.FC<MatchedResultsSectionProps> = ({
               )}
             </div>
 
-            <div className="p-4 max-h-60 overflow-y-auto flex flex-col gap-3 text-xs">
+            <div className="p-4 max-h-64 overflow-y-auto flex flex-col gap-3 text-xs">
               {totalUnmatchedInList === 0 ? (
                 <p className="text-slate-500 text-center py-4">
-                  সব পেস্ট করা নাম্বার ডকুমেন্টের সাথে মিলে গেছে!
+                  আপনার পেস্ট করা সব নাম্বার ডকুমেন্টের সাথে মিলে গেছে!
                 </p>
               ) : (
                 <>
+                  {result.autoUnmatchedInList.length > 0 && (
+                    <div>
+                      <p className="text-[11px] font-semibold text-slate-700 mb-1.5">
+                        ডকুমেন্টে পাওয়া যায়নি ({result.autoUnmatchedInList.length}টি)
+                      </p>
+                      <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-rose-700 tabular-nums">
+                        {result.autoUnmatchedInList.map((p) => (
+                          <span key={p}>{p}</span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   {result.bkashUnmatchedInList.length > 0 && (
                     <div>
                       <p className="text-[11px] font-semibold text-[#C20E5D] mb-1.5">
@@ -432,56 +464,94 @@ export const MatchedResultsSection: React.FC<MatchedResultsSectionProps> = ({
 
           {/* Found in documents, not in user's pasted list */}
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="flex items-center justify-between gap-2 px-4 py-3 bg-slate-50 border-b border-slate-200">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-slate-50 border-b border-slate-200">
               <div>
                 <h3 className="text-sm font-semibold text-slate-900">
-                  ডকুমেন্টে পাওয়া গেছে, আপনার তালিকায় নেই ({result.unmatchedInDocs.length}টি)
+                  ডকুমেন্টে থাকা অবশিষ্ট নাম্বার ({result.unmatchedInDocs.length}টি)
                 </h3>
                 <p className="text-[11px] text-slate-500">
-                  প্রয়োজনে পাশে থাকা বাটনে ক্লিক করে বিকাশ বা নগদ তালিকায় যোগ করতে পারেন
+                  ফাইলগুলোতে পাওয়া গেছে কিন্তু আপনার সার্চ তালিকায় ছিল না
                 </p>
               </div>
+              {result.unmatchedInDocs.length > 10 && (
+                <input
+                  type="text"
+                  value={docSearchQuery}
+                  onChange={(e) => setDocSearchQuery(e.target.value)}
+                  placeholder="খুঁজুন..."
+                  className="w-32 px-2.5 py-1 text-xs font-mono bg-white border border-slate-200 rounded-md focus:outline-none focus:border-slate-400"
+                />
+              )}
             </div>
 
-            <div className="max-h-60 overflow-y-auto divide-y divide-slate-100 text-xs">
-              {result.unmatchedInDocs.length === 0 ? (
+            <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 text-xs">
+              {filteredExtraDocs.length === 0 ? (
                 <p className="text-slate-500 text-center py-6">
-                  ডকুমেন্টে অতিরিক্ত কোনো নাম্বার নেই।
+                  অতিরিক্ত কোনো নাম্বার নেই।
                 </p>
               ) : (
-                result.unmatchedInDocs.map((rec) => (
-                  <div
-                    key={rec.phone}
-                    className="flex items-center justify-between gap-2 px-4 py-2 hover:bg-slate-50"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-mono tabular-nums font-medium text-slate-900">
-                        {rec.phone}
-                      </p>
-                      <p className="text-[11px] text-slate-500 tabular-nums truncate">
-                        লেনদেন: ৳{formatBDT(rec.amount)} · কমিশন: ৳{formatBDT(rec.commission)} · {rec.sources[0]}
-                      </p>
+                <>
+                  {displayedExtraDocs.map((rec) => (
+                    <div
+                      key={rec.key}
+                      className="flex items-center justify-between gap-2 px-4 py-2 hover:bg-slate-50"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono tabular-nums font-medium text-slate-900">
+                            {rec.phone}
+                          </span>
+                          {rec.providerHint === 'bkash' && (
+                            <span className="text-[11px] font-semibold text-[#C20E5D]">
+                              · BK
+                            </span>
+                          )}
+                          {rec.providerHint === 'nagad' && (
+                            <span className="text-[11px] font-semibold text-[#C84418]">
+                              · NG
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-500 tabular-nums truncate">
+                          লেনদেন: ৳{formatBDT(rec.amount)} · কমিশন: ৳{formatBDT(rec.commission)} · {rec.sources[0]}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onAddMissingDocPhoneToProvider(rec.phone, 'bkash')
+                          }
+                          className="inline-flex items-center gap-0.5 px-2 py-1 text-[11px] font-medium text-[#C20E5D] bg-rose-50 border border-rose-200 rounded hover:bg-rose-100 cursor-pointer whitespace-nowrap"
+                        >
+                          <Plus className="w-3 h-3" />
+                          বিকাশ
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onAddMissingDocPhoneToProvider(rec.phone, 'nagad')
+                          }
+                          className="inline-flex items-center gap-0.5 px-2 py-1 text-[11px] font-medium text-[#C84418] bg-orange-50 border border-orange-200 rounded hover:bg-orange-100 cursor-pointer whitespace-nowrap"
+                        >
+                          <Plus className="w-3 h-3" />
+                          নগদ
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
+                  ))}
+                  {filteredExtraDocs.length > 60 && !showAllExtraDocs && (
+                    <div className="p-2.5 text-center bg-slate-50">
                       <button
                         type="button"
-                        onClick={() => onAddMissingDocPhoneToProvider(rec.phone, 'bkash')}
-                        className="inline-flex items-center gap-0.5 px-2 py-1 text-[11px] font-medium text-[#C20E5D] bg-rose-50 border border-rose-200 rounded hover:bg-rose-100 cursor-pointer whitespace-nowrap"
+                        onClick={() => setShowAllExtraDocs(true)}
+                        className="text-xs font-medium text-slate-700 hover:text-slate-900 underline cursor-pointer"
                       >
-                        <Plus className="w-3 h-3" />
-                        বিকাশ
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onAddMissingDocPhoneToProvider(rec.phone, 'nagad')}
-                        className="inline-flex items-center gap-0.5 px-2 py-1 text-[11px] font-medium text-[#C84418] bg-orange-50 border border-orange-200 rounded hover:bg-orange-100 cursor-pointer whitespace-nowrap"
-                      >
-                        <Plus className="w-3 h-3" />
-                        নগদ
+                        বাকি আরও {filteredExtraDocs.length - 60}টি দেখুন
                       </button>
                     </div>
-                  </div>
-                ))
+                  )}
+                </>
               )}
             </div>
           </div>
