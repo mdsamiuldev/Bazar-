@@ -1,0 +1,6 @@
+{
+  "name": "বিকাশ ও নগদ হিসাব ম্যাচিং স্টুডিও",
+  "description": "ব্রাউজারেই পিডিএফ ও ছবি থেকে টেক্সট বের করে বিকাশ ও নগদ নাম্বারের লেনদেন-কমিশন ম্যাচিং এবং ১ পৃষ্ঠার A4 পিডিএফ রিপোর্ট তৈরির সম্পূর্ণ বাংলা টুল।",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
